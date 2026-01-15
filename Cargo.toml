@@ -97,3 +97,8 @@ ngap-models = { git = "https://github.com/UnifyAir/asn-models.git/", package = "
 asn1-per = { git = "https://github.com/UnifyAir/asn-models.git/", package = "asn1-per", branch = "master" }
 nas-models = { git = "https://github.com/UnifyAir/nas-models.git/", package = "nas-models", branch = "master" }
 
+[patch.crates-io]
+# All fqdn 0.4.3..=0.4.7 releases were yanked from crates.io, but `oasbi` (open-api repo)
+# still requires `fqdn = "^0.4.3"`. Pin to the upstream 0.4.7 commit until open-api moves to 0.5.
+fqdn = { git = "https://github.com/Orange-OpenSource/fqdn", rev = "a473eff" }
+
