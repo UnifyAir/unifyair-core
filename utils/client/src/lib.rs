@@ -96,6 +96,11 @@ pub enum GenericClientError {
 
 	#[error("TowerHttpError: Error While making tower request: {0}")]
 	TowerHttpError(#[from] tower_reqwest::Error),
+
+	/// Errors raised by the NF client middleware stack (service discovery,
+	/// OAuth token acquisition, transport), boxed by tower.
+	#[error("ServiceError: Error in NF client service stack: {0}")]
+	ServiceError(#[from] tower::BoxError),
 }
 
 pub fn remove_leading_slash(input: &str) -> &str {

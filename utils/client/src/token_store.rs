@@ -1,4 +1,10 @@
-use std::{fmt, future::Future, hash::Hash, sync::Arc};
+use std::{
+	fmt,
+	future::Future,
+	hash::Hash,
+	sync::Arc,
+	time::{Duration, Instant},
+};
 
 use counter::CounterU32;
 pub use rustc_hash::FxBuildHasher;
@@ -23,6 +29,7 @@ pub(crate) enum TokenStateInner<V> {
 pub(crate) struct TokenState<V> {
 	id: u32,                   // Unique identifier for the token.
 	state: TokenStateInner<V>, // Internal state of the token.
+	created_at: Instant,       // When this state was stored; used for token expiry.
 }
 
 impl<V> TokenState<V> {
@@ -30,7 +37,11 @@ impl<V> TokenState<V> {
 	pub(crate) fn new_ready(value: V) -> Self {
 		let id = TOKEN_COUNTER.increment();
 		let state = TokenStateInner::Ready(value);
-		Self { id, state }
+		Self {
+			id,
+			state,
+			created_at: Instant::now(),
+		}
 	}
 
 	/// Creates a new `TokenState` in the `Updating` state and returns it along
@@ -41,6 +52,7 @@ impl<V> TokenState<V> {
 		Self {
 			id,
 			state: TokenStateInner::Updating(notify.clone()),
+			created_at: Instant::now(),
 		}
 	}
 
@@ -123,6 +135,11 @@ impl<V> TokenEntry<V> {
 			TokenStateInner::Ready(ref v) => v,
 			_ => unreachable!(),
 		}
+	}
+
+	/// Time elapsed since the value was stored in the `TokenStore`.
+	pub fn age(&self) -> Duration {
+		self.0.as_ref().created_at.elapsed()
 	}
 }
 
@@ -210,7 +227,11 @@ where
 				Err(StoreError::InnerFutureError(Box::new(err))),
 			),
 		};
-		let token_state = Arc::new(TokenState { id, state: val });
+		let token_state = Arc::new(TokenState {
+			id,
+			state: val,
+			created_at: Instant::now(),
+		});
 		let state_copy = token_state.clone();
 		self.map
 			.update_async(&key, move |_, v| {

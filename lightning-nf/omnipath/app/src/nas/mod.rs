@@ -3,10 +3,12 @@ use std::{future::Future, sync::Arc};
 use crate::context::UeContext;
 use nas_context::NasContext;
 use error::NasHandlerError;
+pub use interface::{InvalidStateTransition, NasMessageHandle};
 
 
 pub mod nas_context;
 mod handlers;
+mod interface;
 mod error;
 mod gmm;
 mod builders;

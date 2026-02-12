@@ -1,8 +1,17 @@
-use std::{backtrace::Backtrace, str::FromStr, sync::Arc};
+use std::{
+	backtrace::Backtrace,
+	str::FromStr,
+	sync::Arc,
+	time::Duration,
+};
 
 use arc_swap::ArcSwap;
 use formatx::formatx;
-use http::header::{self, AUTHORIZATION};
+use http::{
+	HeaderMap,
+	Request as HttpRequest,
+	header::{self, AUTHORIZATION},
+};
 use oasbi::{
 	DeserResponse,
 	common::{
@@ -286,7 +295,7 @@ impl NrfClient {
 			Option::<&TraitSatisfier>::None,
 			ContentType::AppJson,
 		)?;
-		self.set_auth_token::<{ NfType::Nrf }>(&mut request, vec![ServiceName::NnrfNfm])
+		self.set_auth_token::<{ NfType::Nrf }>(request.headers_mut(), vec![ServiceName::NnrfNfm])
 			.await?;
 		let response = self
 			.client
@@ -393,33 +402,42 @@ impl NrfClient {
 	) -> Result<TokenEntry<AccessTokenRsp>, NrfAuthorizationError> {
 		let token_entry = self.nf_token_store.get(&target_service_name).await?;
 		match token_entry {
-			Some(entry) => Ok(entry),
-			None => {
-				let resp = self
-					.nf_token_store
-					.set(
-						target_service_name.clone(),
-						self.authenticaion_request(
-							self.nf_config.load().nf_instance_id,
-							self.init_config.source,
-							T,
-							target_service_name,
-						),
-					)
-					.await?;
-				Ok(resp)
-			}
+			Some(entry) if !is_token_expired(entry.get(), entry.age()) => return Ok(entry),
+			_ => (),
+		};
+		let resp = self
+			.nf_token_store
+			.set(
+				target_service_name.clone(),
+				self.authenticaion_request(
+					self.nf_config.load().nf_instance_id,
+					self.init_config.source,
+					T,
+					target_service_name.clone(),
+				),
+			)
+			.await;
+		match resp {
+			Ok(entry) => Ok(entry),
+			// Another task is already refreshing this token: wait for its result
+			// instead of failing the request.
+			Err(StoreError::UpdateAlredyInProgress(_)) => self
+				.nf_token_store
+				.get(&target_service_name)
+				.await?
+				.ok_or(NrfAuthorizationError::TokenUnavailable),
+			Err(e) => Err(e.into()),
 		}
 	}
 
 	pub async fn set_auth_token<const T: NfType>(
 		&self,
-		req: &mut Request,
+		headers_mut: &mut HeaderMap,
 		service_name: Vec<ServiceName>,
 	) -> Result<(), NrfAuthorizationError> {
 		if self.nf_config.load().oauth_enabled {
 			let token_entry = self.get_token::<T>(service_name).await?;
-			set_auth_token(req, token_entry)?;
+			set_auth_token(headers_mut, token_entry)?;
 		}
 		Ok(())
 	}
@@ -484,24 +502,55 @@ pub enum NrfAuthorizationError {
 
 	#[error("TokenParsingError: Invalid Auth Token ")]
 	TokenParsingError(#[from] header::InvalidHeaderValue),
+
+	#[error("TokenUnavailable: Concurrent token refresh finished without a token")]
+	TokenUnavailable,
 }
 
-pub(crate) fn set_auth_token(
-	req: &mut Request,
-	token_entry: TokenEntry<AccessTokenRsp>,
-) -> Result<(), header::InvalidHeaderValue> {
+pub(crate) fn create_token_from_access_token(token_entry: TokenEntry<AccessTokenRsp>) -> String {
 	let token: &str = &token_entry.get().access_token;
 	let token_type = token_entry.get().token_type;
-	let token: String = match token_type {
+	match token_type {
 		AccessTokenRspTokenType::Bearer => {
 			let mut string = "Bearer ".to_owned();
 			string.push_str(token);
 			string
 		}
-	};
-	let headers_mut = req.headers_mut();
+	}
+}
+
+pub(crate) fn set_auth_token(
+	headers_mut: &mut HeaderMap,
+	token_entry: TokenEntry<AccessTokenRsp>,
+) -> Result<(), header::InvalidHeaderValue> {
+	let token = create_token_from_access_token(token_entry);
 	headers_mut.insert(AUTHORIZATION, token.try_into()?);
 	Ok(())
+}
+
+/// Refresh tokens this long before they actually expire, so a token is never
+/// sent that expires in flight.
+const TOKEN_EXPIRY_BUFFER: Duration = Duration::from_secs(30);
+
+/// Check whether a token is expired, or will expire within
+/// [`TOKEN_EXPIRY_BUFFER`], given how long ago it was stored.
+///
+/// `expires_in` (RFC 6749 §5.1) is relative to issuance; the store timestamp
+/// is taken right after the NRF responds, so it is a close (slightly late)
+/// approximation that the buffer more than absorbs.
+fn is_token_expired(
+	token: &AccessTokenRsp,
+	age: Duration,
+) -> bool {
+	match token.expires_in {
+		Some(expires_in) => {
+			// A negative `expires_in` is malformed; treat it as already expired.
+			let lifetime = Duration::from_secs(u64::try_from(expires_in).unwrap_or(0));
+			age + TOKEN_EXPIRY_BUFFER >= lifetime
+		}
+		// No expiry provided: treat as valid until replaced.
+		None => false,
+	}
 }
 
 #[derive(Debug)]
@@ -516,5 +565,43 @@ impl From<&[ServiceName]> for Scope {
 				.collect::<Vec<_>>()
 				.join(" "),
 		)
+	}
+}
+
+#[cfg(test)]
+mod token_expiry_tests {
+	use super::*;
+
+	fn token(expires_in: Option<i64>) -> AccessTokenRsp {
+		AccessTokenRsp {
+			expires_in,
+			..Default::default()
+		}
+	}
+
+	#[test]
+	fn fresh_token_is_valid() {
+		assert!(!is_token_expired(&token(Some(3600)), Duration::from_secs(0)));
+	}
+
+	#[test]
+	fn token_past_lifetime_is_expired() {
+		assert!(is_token_expired(&token(Some(3600)), Duration::from_secs(3601)));
+	}
+
+	#[test]
+	fn token_inside_buffer_is_expired() {
+		assert!(is_token_expired(&token(Some(3600)), Duration::from_secs(3580)));
+		assert!(!is_token_expired(&token(Some(3600)), Duration::from_secs(3560)));
+	}
+
+	#[test]
+	fn token_without_expiry_is_valid() {
+		assert!(!is_token_expired(&token(None), Duration::from_secs(1_000_000)));
+	}
+
+	#[test]
+	fn negative_expiry_is_expired() {
+		assert!(is_token_expired(&token(Some(-5)), Duration::from_secs(0)));
 	}
 }
