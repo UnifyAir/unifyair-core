@@ -3,10 +3,9 @@ use std::{num::NonZeroU32, sync::Arc};
 use derive_new::new;
 use ngap_models::{AmfUeNgapId, RanUeNgapId, RrcEstablishmentCause};
 use non_empty_string::NonEmptyString;
-use statig::awaitable::StateMachine;
 
-use super::GnbContext;
-use crate::{nas::nas_context::NasContext, ngap::manager::Identifiable, utils::models::FiveGSTmsi};
+use super::{GmmState, GnbContext};
+use crate::{nas::NasContext, ngap::manager::Identifiable, utils::models::FiveGSTmsi};
 
 #[derive(new)]
 pub struct UeContext {
@@ -16,7 +15,11 @@ pub struct UeContext {
 	pub gnb_context: Arc<GnbContext>,
 	pub five_g_s_tmsi: Option<FiveGSTmsi>,
 
-	pub gmm: Arc<StateMachine<NasContext>>,
+	/// 5GMM state; only changed by NAS handling, inside the UE's ContextQueue.
+	#[new(default)]
+	pub gmm_state: GmmState,
+	#[new(default)]
+	pub nas: NasContext,
 	#[new(default)]
 	pub tmsi: Option<NonZeroU32>,
 	#[new(default)]
@@ -42,6 +45,7 @@ impl std::fmt::Debug for UeContext {
 			.field("rrc_establishment_cause", &self.rrc_establishment_cause)
 			.field("gnb_context", &self.gnb_context)
 			.field("five_g_s_tmsi", &self.five_g_s_tmsi)
+			.field("gmm_state", &self.gmm_state)
 			.field("tmsi", &self.tmsi)
 			.field("guti", &self.guti)
 			.field("suci", &self.suci)

@@ -1,24 +1,15 @@
-use std::fmt::Debug;
+use nas_models::{message::NasRegistrationRequest, types::UeSecurityCapability};
 
-use nas_models::{message::NasRegistrationRequest, types as nas_types};
-use statig::{awaitable::StateMachine };
-use derive_new::new;
-
-#[derive(Debug, new)]
+/// Per-UE NAS (5GMM) state that is not an identity.
+///
+/// Lives inside `UeContext`, which the per-UE `ContextQueue` already
+/// serializes, so no interior locking is needed here.
+#[derive(Debug, Default)]
 pub struct NasContext {
-	#[new(default)]
+	/// The Registration Request that started the ongoing registration. Kept
+	/// for AMF re-allocation and to answer once the procedure completes.
 	pub registration_request: Option<NasRegistrationRequest>,
-	#[new(default)]
-	pub ue_security_capability: Option<nas_types::UeSecurityCapability>,
-}
-
-
-pub enum CmState {
-	CmIdle,
-	CmConnected,
-}
-
-pub enum GmmState {
-	GmmDeregistered,
-	GmmRegistered,
+	/// Security algorithms the UE supports; needed to select NAS algorithms
+	/// for the Security Mode Command.
+	pub ue_security_capability: Option<UeSecurityCapability>,
 }

@@ -1,13 +1,11 @@
 use std::sync::Arc;
 
 use ngap_models::{AmfUeNgapId, InitialUeMessage, RanUeNgapId};
-use statig::awaitable::IntoStateMachineExt;
 use thiserror::Error;
 use tokio::sync::OwnedRwLockWriteGuard;
 
 use crate::{
 	context::{GnbContext, NgapContext, UeContext},
-	nas::nas_context::NasContext,
 	ngap::{
 		engine::{EmptyResponse, NgapRequestHandler, NgapResponseError},
 		manager::{ContextError, PinnedSendSyncFuture},
@@ -52,7 +50,6 @@ impl NgapRequestHandler<InitialUeMessage, Arc<GnbContext>> for NgapContext {
 			rrc_establishment_cause,
 			state.clone(),
 			five_g_s_tmsi.map(FiveGSTmsi::from),
-			Arc::new(NasContext::new().state_machine()),
 		);
 
 		match state.ue_context_manager.add_context(ue_context).await {

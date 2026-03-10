@@ -1,35 +1,16 @@
-use std::{future::Future, sync::Arc};
+//! NAS 5GMM handling.
+//!
+//! [`UeContext::handle_nas`](crate::context::UeContext::handle_nas) decodes an
+//! uplink NAS PDU and dispatches it to the [`NasMessageHandle`] impl for that
+//! message type, which handles it according to the UE's current GMM state.
 
-use crate::context::UeContext;
-use nas_context::NasContext;
-use error::NasHandlerError;
-pub use interface::{InvalidStateTransition, NasMessageHandle};
-
-
-pub mod nas_context;
-mod handlers;
-mod interface;
+mod codec;
+mod dispatch;
 mod error;
-mod gmm;
-mod builders;
-mod ue_actions;
+mod interface;
+pub mod nas_context;
+mod registration_request;
 
-
-pub trait NasHandler {
-    fn handle(
-        &self,
-        nas_context: &mut NasContext,
-        ue_context: &mut UeContext,
-    ) -> impl Future<Output = Result<(), NasHandlerError>> + Send;
-}
-
-
-pub trait NasBuilder: Sized {
-    fn build(
-        nas_context: &NasContext,
-        ue_context: &UeContext,
-    ) -> Result<Self, NasHandlerError>;
-}
-
-
-
+pub use error::{IntoNasReply, NasReply};
+pub use interface::{InvalidStateTransition, NasMessageHandle};
+pub use nas_context::NasContext;

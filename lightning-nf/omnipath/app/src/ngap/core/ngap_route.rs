@@ -21,7 +21,8 @@ use crate::ngap::engine::{
 /// `handle_failure_response`) based on whether the PDU is an
 /// `InitiatingMessage`, `SuccessfulOutcome`, or `UnsuccessfulOutcome`.
 ///
-/// Currently, it only explicitly handles `InitiatingMessage::InitialUeMessage`.
+/// Currently, it explicitly handles `InitiatingMessage::InitialUeMessage` and
+/// `InitiatingMessage::UplinkNasTransport`.
 /// Other PDU types will result in a generic semantic error response.
 ///
 /// # Arguments
@@ -79,7 +80,12 @@ impl NgapContext {
 
 		match request {
 			NgapPdu::InitiatingMessage(initiating_message) => {
-				match_ue_pdu!(initiating_message, InitiatingMessage, InitialUeMessage)
+				match_ue_pdu!(
+					initiating_message,
+					InitiatingMessage,
+					InitialUeMessage,
+					UplinkNasTransport
+				)
 			}
 			_ => new_semantic_error(None, None).to_pdu(),
 		}
@@ -95,7 +101,7 @@ where
 	match result {
 		Ok(resp) => resp.to_pdu(),
 		Err(NgapResponseError { failure, error }) => {
-			error!("Error handling InitialUeMessage: {:?}", error);
+			error!("Error handling NGAP request: {:?}", error);
 			match failure {
 				NgapFailure::Failure(failure) => failure.to_pdu(),
 				NgapFailure::GenericError(error) => error.to_pdu(),

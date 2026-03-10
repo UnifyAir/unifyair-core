@@ -56,7 +56,6 @@ faster-hex.workspace = true
 valuable.workspace = true
 ascii.workspace = true
 non-empty-string.workspace = true
-statig.workspace = true
 
 counter = { path = "../../../utils/counter" }
 client = { path = "../../../utils/client" }
