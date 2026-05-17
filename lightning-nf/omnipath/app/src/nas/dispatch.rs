@@ -9,7 +9,7 @@ use nas_models::{
 	parser::GmmMessage,
 	types::FiveGmmCause,
 };
-use ngap_models::NgapPdu;
+use ngap_models::{CauseNas, NgapPdu};
 use tracing::{error, info, warn};
 
 use super::{
@@ -66,6 +66,8 @@ impl UeContext {
 
 		match message {
 			GmmMessage::RegistrationRequest(req) => self.dispatch(req).await,
+			GmmMessage::AuthenticationResponse(req) => self.dispatch(req).await,
+			GmmMessage::AuthenticationFailure(req) => self.dispatch(req).await,
 			// §5.4.7: a received 5GMM STATUS causes no state change.
 			GmmMessage::GmmStatus(status) => {
 				warn!(
@@ -147,17 +149,18 @@ impl UeContext {
 		&mut self,
 		reply: NasReply,
 	) {
-		let nas_pdu = match reply {
+		let (nas_pdu, release_connection) = match reply {
 			NasReply::Drop => return,
 			NasReply::Reply {
 				nas_pdu,
 				next_state,
+				release_connection,
 			} => {
 				self.set_gmm_state(next_state);
-				nas_pdu
+				(nas_pdu, release_connection)
 			}
 			NasReply::Status(cause) => match encode_5gmm_status(cause) {
-				Ok(nas_pdu) => nas_pdu,
+				Ok(nas_pdu) => (nas_pdu, false),
 				Err(err) => {
 					error!(diagnostic = "Failed to encode 5GMM STATUS", error = ?err);
 					return;
@@ -170,6 +173,20 @@ impl UeContext {
 				diagnostic = "Failed to send Downlink NAS Transport",
 				error = ?err
 			);
+		}
+		if release_connection {
+			// The gNB delivers the NAS PDU above before releasing the RRC
+			// connection; the context is dropped on UE Context Release Complete.
+			if let Err(err) = self
+				.send_ue_context_release_command(CauseNas::NormalRelease)
+				.await
+			{
+				error!(
+					ran_ue_ngap_id = self.ran_ue_ngap_id.0,
+					diagnostic = "Failed to send UE Context Release Command",
+					error = ?err
+				);
+			}
 		}
 	}
 

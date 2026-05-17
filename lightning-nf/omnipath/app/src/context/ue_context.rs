@@ -24,8 +24,12 @@ pub struct UeContext {
 	pub tmsi: Option<NonZeroU32>,
 	#[new(default)]
 	pub guti: Option<NonEmptyString>,
+	/// SUCI in SBI string form (`suci-0-...`, TS 29.503).
 	#[new(default)]
 	pub suci: Option<NonEmptyString>,
+	/// SUPI returned by the AUSF after successful authentication.
+	#[new(default)]
+	pub supi: Option<NonEmptyString>,
 	#[new(default)]
 	pub pei: Option<NonEmptyString>,
 	#[new(default)]
@@ -49,6 +53,7 @@ impl std::fmt::Debug for UeContext {
 			.field("tmsi", &self.tmsi)
 			.field("guti", &self.guti)
 			.field("suci", &self.suci)
+			.field("supi", &self.supi)
 			.field("pei", &self.pei)
 			.field("mac_addr", &self.mac_addr)
 			.field("plmn_id", &self.plmn_id)

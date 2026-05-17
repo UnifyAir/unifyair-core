@@ -9,13 +9,14 @@ use nas_models::{
 };
 use non_empty_string::NonEmptyString;
 use thiserror::Error;
-use tracing::{error, info, warn};
+use tracing::{info, warn};
 
 use super::{
 	InvalidStateTransition,
 	NasMessageHandle,
-	codec::encode_registration_reject,
+	authentication::AuthenticationAbort,
 	error::{IntoNasReply, NasReply},
+	identity::suci_to_sbi_string,
 	interface::TransitionResult,
 };
 use crate::context::{GmmState, UeContext};
@@ -33,6 +34,9 @@ pub enum RegistrationRequestError {
 		cause: FiveGmmCause,
 		reason: &'static str,
 	},
+
+	#[error("Authentication could not start: {0}")]
+	Authentication(#[from] AuthenticationAbort),
 }
 
 impl RegistrationRequestError {
@@ -52,16 +56,8 @@ impl IntoNasReply for RegistrationRequestError {
 				NasReply::Status(FiveGmmCause::message_type_not_compatible_with_protocol_state())
 			}
 			Self::Tlv(_) => NasReply::Status(FiveGmmCause::semantically_incorrect_message()),
-			Self::Rejected { cause, .. } => match encode_registration_reject(cause) {
-				Ok(nas_pdu) => NasReply::Reply {
-					nas_pdu,
-					next_state: GmmState::Deregistered,
-				},
-				Err(err) => {
-					error!(diagnostic = "Failed to encode Registration Reject", error = ?err);
-					NasReply::Drop
-				}
-			},
+			Self::Rejected { cause, .. } => NasReply::registration_reject(cause),
+			Self::Authentication(abort) => abort.registration_reject_reply(),
 		}
 	}
 }
@@ -73,7 +69,7 @@ impl NasMessageHandle<NasRegistrationRequest> for UeContext {
 		&mut self,
 		req: NasRegistrationRequest,
 	) -> TransitionResult<Self::Error> {
-		self.start_registration(req)
+		self.start_registration(req).await
 	}
 
 	/// A Registration Request while one is already in progress (e.g. the UE
@@ -86,12 +82,26 @@ impl NasMessageHandle<NasRegistrationRequest> for UeContext {
 			ran_ue_ngap_id = self.ran_ue_ngap_id.0,
 			diagnostic = "Registration Request during ongoing registration, restarting"
 		);
-		self.start_registration(req)
+		self.start_registration(req).await
+	}
+
+	/// A new Registration Request while authenticating abandons the pending
+	/// 5G AKA and restarts registration (§5.4.1.3.7 item f).
+	async fn state_transition_unauthenticated(
+		&mut self,
+		req: NasRegistrationRequest,
+	) -> TransitionResult<Self::Error> {
+		info!(
+			ran_ue_ngap_id = self.ran_ue_ngap_id.0,
+			diagnostic = "Registration Request during authentication, restarting"
+		);
+		self.nas.pending_authentication = None;
+		self.start_registration(req).await
 	}
 }
 
 impl UeContext {
-	fn start_registration(
+	async fn start_registration(
 		&mut self,
 		req: NasRegistrationRequest,
 	) -> TransitionResult<RegistrationRequestError> {
@@ -131,9 +141,8 @@ impl UeContext {
 		// Kept for AMF re-allocation and for the Registration Accept.
 		self.nas.registration_request = Some(req);
 
-		// TODO: start authentication (AUSF Nausf_UEAuthentication) and send
-		// the Authentication Request, moving to Unauthenticated.
-		Ok((GmmState::RegistrationInitiated, None))
+		let authentication_request = self.start_authentication().await?;
+		Ok((GmmState::Unauthenticated, Some(authentication_request)))
 	}
 
 	fn store_mobile_identity(
@@ -142,7 +151,14 @@ impl UeContext {
 	) {
 		match req.nas_5gs_mobile_identity.get_mobile_identity() {
 			MobileIdentity::Suci(suci) => {
-				self.suci = NonEmptyString::new(suci.to_string()).ok();
+				// `Suci::to_string` is a hex dump; the SBI needs `suci-0-...`.
+				self.suci = suci_to_sbi_string(suci.0).and_then(|s| NonEmptyString::new(s).ok());
+				if self.suci.is_none() {
+					warn!(
+						ran_ue_ngap_id = self.ran_ue_ngap_id.0,
+						diagnostic = "Unsupported or malformed SUCI"
+					);
+				}
 			}
 			MobileIdentity::FiveGGuti(guti) => {
 				// TODO: resolve the GUTI to a known UE, or run the Identity

@@ -4,8 +4,23 @@ use bytes::BytesMut;
 use nas_models::{
 	TlvEncode,
 	TlvError,
-	message::{Nas5gmmStatus, NasRegistrationReject},
-	types::{FiveGmmCause, SecurityHeaderType, SecurityType},
+	message::{
+		Nas5gmmStatus,
+		NasAuthenticationReject,
+		NasAuthenticationRequest,
+		NasRegistrationReject,
+	},
+	types::{
+		Abba,
+		AuthenticationParameterAutn,
+		AuthenticationParameterRand,
+		FiveGmmCause,
+		KeySetIdentifier,
+		NasKeySetIdentifierValue,
+		SecurityContextType,
+		SecurityHeaderType,
+		SecurityType,
+	},
 };
 use thiserror::Error;
 
@@ -64,6 +79,30 @@ pub(crate) fn encode_registration_reject(cause: FiveGmmCause) -> Result<Vec<u8>,
 	encode_nas(&NasRegistrationReject::new(plain_header(), cause))
 }
 
+/// ABBA for 5G AKA (TS 33.501 Annex A.7.1): 0x0000.
+const ABBA_DEFAULT: [u8; 2] = [0x00, 0x00];
+
+/// Encodes a plain Authentication Request for 5G AKA (§8.2.1).
+pub(crate) fn encode_authentication_request(
+	ngksi: u8,
+	rand: [u8; 16],
+	autn: [u8; 16],
+) -> Result<Vec<u8>, TlvError> {
+	let ngksi = KeySetIdentifier::new(
+		SecurityContextType::NativeSecurityContext,
+		NasKeySetIdentifierValue::KeyAvailable(ngksi),
+	);
+	let request = NasAuthenticationRequest::new(plain_header(), ngksi, Abba(ABBA_DEFAULT.to_vec()))
+	.with_nas_authentication_parameter_rand(AuthenticationParameterRand::from(rand.to_vec()))
+	.with_nas_authentication_parameter_autn(AuthenticationParameterAutn::from(autn.to_vec()));
+	encode_nas(&request)
+}
+
+/// Encodes a plain Authentication Reject (§8.2.5).
+pub(crate) fn encode_authentication_reject() -> Result<Vec<u8>, TlvError> {
+	encode_nas(&NasAuthenticationReject::new(plain_header()))
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -95,6 +134,29 @@ mod tests {
 			.unwrap();
 		// EPD, plain header, message type 0x64 (5GMM STATUS), cause #97.
 		assert_eq!(bytes, vec![0x7E, 0x00, 0x64, 0x61]);
+	}
+
+	#[test]
+	fn encodes_authentication_request() {
+		let rand = [0x11; 16];
+		let autn = [0x22; 16];
+		let bytes = encode_authentication_request(3, rand, autn).unwrap();
+		let mut expected = vec![
+			0x7E, 0x00, 0x56, // EPD, plain, Authentication Request
+			0x03, // spare half octet | ngKSI (native, 3)
+			0x02, 0x00, 0x00, // ABBA: length 2, 0x0000
+			0x21, // RAND IEI (TV)
+		];
+		expected.extend_from_slice(&rand);
+		expected.extend_from_slice(&[0x20, 0x10]); // AUTN IEI, length 16
+		expected.extend_from_slice(&autn);
+		assert_eq!(bytes, expected);
+	}
+
+	#[test]
+	fn encodes_authentication_reject() {
+		// EPD, plain header, message type 0x58 (Authentication Reject).
+		assert_eq!(encode_authentication_reject().unwrap(), vec![0x7E, 0x00, 0x58]);
 	}
 
 	#[test]

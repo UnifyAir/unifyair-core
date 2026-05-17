@@ -18,6 +18,7 @@ thiserror.workspace = true
 pin-project-lite.workspace = true
 oasbi.workspace = true
 openapi-nrf.workspace = true
+openapi-ausf.workspace = true
 http.workspace = true
 serde_urlencoded.workspace = true
 serde.workspace = true

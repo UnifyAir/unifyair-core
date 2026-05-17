@@ -166,6 +166,18 @@ impl<T: Identifiable + Send + Sync + 'static> ContextManager<T> {
 		self.queues.contains_async(id).await
 	}
 
+	/// Removes the context with `id` from the manager.
+	///
+	/// Operations already scheduled on its queue still run to completion
+	/// (they hold their own reference); no new ones can be scheduled.
+	/// Returns `false` if no such context exists.
+	pub async fn remove_context(
+		&self,
+		id: &T::ID,
+	) -> bool {
+		self.queues.remove_async(id).await.is_some()
+	}
+
 	/// Executes a closure with exclusive access to a context element and
 	/// returns its result.
 	///

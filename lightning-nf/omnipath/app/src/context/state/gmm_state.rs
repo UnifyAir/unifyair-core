@@ -119,6 +119,8 @@ impl GmmState {
 
 			// Forward registration transitions
 			(GmmState::Deregistered, GmmState::RegistrationInitiated) => true,
+			// Registration and the start of authentication handled in one step.
+			(GmmState::Deregistered, GmmState::Unauthenticated) => true,
 			(GmmState::RegistrationInitiated, GmmState::Unauthenticated) => true,
 			(GmmState::Unauthenticated, GmmState::Authenticated) => true,
 			(GmmState::Authenticated, GmmState::SecurityModeDone) => true,

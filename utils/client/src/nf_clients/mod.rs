@@ -116,7 +116,10 @@ pub struct NFClient<T, const APP_TYPE: NfType, const TARGET_TYPE: NfType>
 where
 	T: NfClientController + Send + Sync + 'static,
 {
-	req_client: TowerReqwestClient<T, TARGET_TYPE>,
+	// Behind a mutex only so `NFClient` is `Sync`: the stack holds an
+	// in-flight discovery future that is `Send` but not `Sync`. The lock is
+	// held just to clone the stack for each request.
+	req_client: std::sync::Mutex<TowerReqwestClient<T, TARGET_TYPE>>,
 	controller: PhantomData<T>,
 }
 
@@ -124,7 +127,7 @@ impl<T, const APP_TYPE: NfType, const TARGET_TYPE: NfType> NFClient<T, APP_TYPE,
 where
 	T: NfClientController + Send + Sync + 'static,
 {
-	pub async fn new(
+	pub fn new(
 		nrf_client: Arc<NrfClient>,
 		controller: T,
 		services: Vec<ServiceName>,
@@ -136,10 +139,12 @@ where
 		let arc_services = services.into();
 		let arc_controller = Arc::new(controller);
 
+		// The requester in NRF discovery is this NF (APP_TYPE); the controller
+		// supplies the target type.
 		let service_discovery_layer = ServiceDiscoveryLayer::<T, TARGET_TYPE>::new(
 			nrf_client,
 			arc_controller,
-			T::CLIENT_TYPE,
+			APP_TYPE,
 			arc_services,
 		);
 
@@ -155,21 +160,24 @@ where
 
 		Ok(NFClient {
 			controller: PhantomData,
-			req_client: service,
+			req_client: std::sync::Mutex::new(service),
 		})
 	}
 
-	pub async fn request<H, Q, B, Resp>(
+	/// Sends `req` through discovery, OAuth and transport layers. `req`'s URI
+	/// carries only the path (and query); discovery supplies the authority.
+	pub async fn request<Resp>(
 		&self,
 		req: HttpRequest<Body>,
 	) -> Result<(StatusCode, Resp), GenericClientError>
 	where
-		Q: Serialize,
-		H: Serialize,
-		B: Serialize,
 		Resp: DeserResponse,
 	{
-		let mut service = self.req_client.clone();
+		let mut service = self
+			.req_client
+			.lock()
+			.unwrap_or_else(|poisoned| poisoned.into_inner())
+			.clone();
 		let resp = service.ready().await?.call(req).await?;
 		let (parts, body) = resp.into_parts();
 		let body_stream = body.into_data_stream();

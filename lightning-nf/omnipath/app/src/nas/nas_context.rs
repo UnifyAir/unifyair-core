@@ -4,7 +4,7 @@ use nas_models::{message::NasRegistrationRequest, types::UeSecurityCapability};
 ///
 /// Lives inside `UeContext`, which the per-UE `ContextQueue` already
 /// serializes, so no interior locking is needed here.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct NasContext {
 	/// The Registration Request that started the ongoing registration. Kept
 	/// for AMF re-allocation and to answer once the procedure completes.
@@ -12,4 +12,35 @@ pub struct NasContext {
 	/// Security algorithms the UE supports; needed to select NAS algorithms
 	/// for the Security Mode Command.
 	pub ue_security_capability: Option<UeSecurityCapability>,
+	/// ngKSI of the most recently started authentication (0..=6).
+	pub ngksi: Option<u8>,
+	/// The 5G AKA run waiting for the UE's Authentication Response.
+	pub pending_authentication: Option<PendingAuthentication>,
+	/// K_SEAF from a successful 5G AKA (TS 33.501 §6.1.3.2), input to K_AMF.
+	pub kseaf: Option<[u8; 32]>,
+}
+
+// Manual impl so key material never reaches logs.
+impl std::fmt::Debug for NasContext {
+	fn fmt(
+		&self,
+		f: &mut std::fmt::Formatter<'_>,
+	) -> std::fmt::Result {
+		f.debug_struct("NasContext")
+			.field("registration_request", &self.registration_request)
+			.field("ue_security_capability", &self.ue_security_capability)
+			.field("ngksi", &self.ngksi)
+			.field("pending_authentication", &self.pending_authentication)
+			.field("kseaf", &self.kseaf.as_ref().map(|_| "<redacted>"))
+			.finish()
+	}
+}
+
+/// State of an ongoing 5G AKA between Authentication Request and Response.
+#[derive(Debug, Clone)]
+pub struct PendingAuthentication {
+	pub rand: [u8; 16],
+	pub hxres_star: [u8; 16],
+	/// AUSF `5g-aka` link used to confirm RES*.
+	pub confirmation_link: String,
 }

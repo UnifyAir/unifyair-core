@@ -4,6 +4,7 @@ pub mod builder;
 pub(crate) mod config;
 pub(crate) mod context;
 pub mod nas;
+pub mod nf_clients;
 pub mod ngap;
 pub mod utils;
 use std::{rc::Rc, sync::Arc};
@@ -52,6 +53,9 @@ pub enum OmniPathError {
 
 	#[error("GlobalAppContextSetError: Unable to set App Context Error")]
 	GlobalAppContextSetError(#[from] tokio::sync::SetError<AppContext>),
+
+	#[error("NfClientError: Unable to create NF clients")]
+	NfClientError(#[from] client::nf_clients::NfClientError),
 }
 
 #[derive(Error, Debug)]
@@ -132,6 +136,7 @@ impl NfInstance for OmniPathApp {
 			.map_err(|e| OmniPathConfigError::InvalidNrfUriError(e, nrf_uri.to_owned()))?;
 		let nrf_client = create_nrf_client(nrf_url)?;
 		let nrf_client = Arc::new(nrf_client);
+		crate::nf_clients::initialize(nrf_client.clone())?;
 		let valid_config =
 			SerdeValidated::new(config).map_err(OmniPathConfigError::InvalidConfig)?;
 		let app_context = AppContext::initialize(&valid_config);

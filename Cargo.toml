@@ -75,6 +75,7 @@ faster-hex = "0.10.0"
 nonempty = { version = "0.8.1", features = ["serialize"] }
 bitvec = "1.0.1"
 ascii = "1.1.0"
+sha2 = "0.10"
 
 oasbi = { git = "https://github.com/UnifyAir/open-api.git/", package = "oasbi", branch = "master" }
 openapi-smf = { git = "https://github.com/UnifyAir/open-api.git/", package = "openapi-smf", features = [
@@ -90,6 +91,9 @@ openapi-udm = { git = "https://github.com/UnifyAir/open-api.git/", package = "op
     "server",
 ], branch = "master" }
 openapi-nrf = { git = "https://github.com/UnifyAir/open-api.git/", package = "openapi-nrf", features = [
+    "server",
+], branch = "master" }
+openapi-ausf = { git = "https://github.com/UnifyAir/open-api.git/", package = "openapi-ausf", features = [
     "server",
 ], branch = "master" }
 ngap-models = { git = "https://github.com/UnifyAir/asn-models.git/", package = "ngap", branch = "master" }

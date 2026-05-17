@@ -1,6 +1,6 @@
 use std::{error::Error, fmt::Debug, sync::Arc};
 
-use ngap_models::{InitiatingMessage, NgapPdu};
+use ngap_models::{InitiatingMessage, NgapPdu, SuccessfulOutcome};
 use tracing::error;
 
 use super::utils::new_semantic_error;
@@ -86,6 +86,11 @@ impl NgapContext {
 					InitialUeMessage,
 					UplinkNasTransport
 				)
+			}
+			NgapPdu::SuccessfulOutcome(SuccessfulOutcome::UeContextReleaseComplete(complete)) => {
+				self.handle_ue_context_release_complete(gnb_context, complete)
+					.await;
+				None
 			}
 			_ => new_semantic_error(None, None).to_pdu(),
 		}

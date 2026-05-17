@@ -4,9 +4,11 @@
 //! uplink NAS PDU and dispatches it to the [`NasMessageHandle`] impl for that
 //! message type, which handles it according to the UE's current GMM state.
 
+mod authentication;
 mod codec;
 mod dispatch;
 mod error;
+mod identity;
 mod interface;
 pub mod nas_context;
 mod registration_request;

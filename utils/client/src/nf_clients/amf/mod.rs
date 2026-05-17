@@ -1,9 +1,5 @@
-use super::NFClient;
+//! Clients the AMF uses to reach other network functions.
 
-mod ausf;
+pub mod ausf;
 
-use ausf::AusfClient;
-
-pub struct NfClients {
-    ausf_client: AusfClient,
-}
+pub use ausf::{AusfClient, AusfError};
