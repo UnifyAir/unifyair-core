@@ -20,6 +20,9 @@ pub enum NasReply {
 		next_state: GmmState,
 		release_connection: bool,
 	},
+	/// Send nothing, move to `next_state` and release the NAS signalling
+	/// connection (e.g. the UE rejected the Security Mode Command).
+	Release { next_state: GmmState },
 	/// Send nothing and keep the current state.
 	Drop,
 }

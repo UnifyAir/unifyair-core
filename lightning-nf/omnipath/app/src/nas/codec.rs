@@ -9,17 +9,21 @@ use nas_models::{
 		NasAuthenticationReject,
 		NasAuthenticationRequest,
 		NasRegistrationReject,
+		NasSecurityModeCommand,
 	},
 	types::{
 		Abba,
 		AuthenticationParameterAutn,
 		AuthenticationParameterRand,
 		FiveGmmCause,
+		ImeisvRequest,
 		KeySetIdentifier,
 		NasKeySetIdentifierValue,
 		SecurityContextType,
+		SecurityAlgorithms,
 		SecurityHeaderType,
 		SecurityType,
+		UeSecurityCapability,
 	},
 };
 use thiserror::Error;
@@ -80,7 +84,7 @@ pub(crate) fn encode_registration_reject(cause: FiveGmmCause) -> Result<Vec<u8>,
 }
 
 /// ABBA for 5G AKA (TS 33.501 Annex A.7.1): 0x0000.
-const ABBA_DEFAULT: [u8; 2] = [0x00, 0x00];
+pub(crate) const ABBA_DEFAULT: [u8; 2] = [0x00, 0x00];
 
 /// Encodes a plain Authentication Request for 5G AKA (§8.2.1).
 pub(crate) fn encode_authentication_request(
@@ -101,6 +105,32 @@ pub(crate) fn encode_authentication_request(
 /// Encodes a plain Authentication Reject (§8.2.5).
 pub(crate) fn encode_authentication_reject() -> Result<Vec<u8>, TlvError> {
 	encode_nas(&NasAuthenticationReject::new(plain_header()))
+}
+
+/// IMEISV request value "IMEISV requested" (§9.11.3.28).
+const IMEISV_REQUESTED: u8 = 0b001;
+
+/// Encodes a plain Security Mode Command (§8.2.25); the caller protects it
+/// with the new NAS security context.
+pub(crate) fn encode_security_mode_command(
+	ciphering_id: u8,
+	integrity_id: u8,
+	ngksi: u8,
+	replayed_ue_security_capability: UeSecurityCapability,
+	request_imeisv: bool,
+) -> Result<Vec<u8>, TlvError> {
+	// §9.11.3.34: ciphering algorithm in bits 8-5, integrity in bits 4-1.
+	let algorithms = SecurityAlgorithms::from((ciphering_id << 4) | (integrity_id & 0x0F));
+	let ngksi = KeySetIdentifier::new(
+		SecurityContextType::NativeSecurityContext,
+		NasKeySetIdentifierValue::KeyAvailable(ngksi),
+	);
+	let mut command =
+		NasSecurityModeCommand::new(plain_header(), algorithms, ngksi, replayed_ue_security_capability);
+	if request_imeisv {
+		command = command.with_nas_imeisv_request(ImeisvRequest::from(IMEISV_REQUESTED));
+	}
+	encode_nas(&command)
 }
 
 #[cfg(test)]
@@ -151,6 +181,22 @@ mod tests {
 		expected.extend_from_slice(&[0x20, 0x10]); // AUTN IEI, length 16
 		expected.extend_from_slice(&autn);
 		assert_eq!(bytes, expected);
+	}
+
+	#[test]
+	fn encodes_security_mode_command() {
+		let ue_capability = UeSecurityCapability::from(vec![0xE0, 0x60]);
+		let bytes = encode_security_mode_command(0, 2, 1, ue_capability, true).unwrap();
+		assert_eq!(
+			bytes,
+			vec![
+				0x7E, 0x00, 0x5D, // EPD, plain, Security Mode Command
+				0x02, // NEA0 | NIA2
+				0x01, // spare half octet | ngKSI (native, 1)
+				0x02, 0xE0, 0x60, // replayed UE security capabilities (LV)
+				0xE1, // IMEISV request: IEI 0xE, "requested"
+			]
+		);
 	}
 
 	#[test]

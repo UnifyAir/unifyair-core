@@ -53,7 +53,9 @@ pub struct Configuration {
 	pub support_dnn_list: Vec<String>,
 	pub nrf_uri: Uri,
 	pub sctp: SCTP,
-	// 	pub security: NasSecurity,
+	/// NAS integrity/ciphering algorithm preference (TS 33.501 §5.11.1).
+	#[serde(default)]
+	pub security: NasSecurity,
 	// 	pub network_name: NetworkName,
 	// 	pub t3502_value: u16,
 	// 	pub t3512_value: u16,
@@ -122,8 +124,20 @@ pub struct Tls {
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct NasSecurity {
+	/// Integrity algorithms in priority order, e.g. `["NIA2"]`.
 	pub integrity_order: Vec<String>,
+	/// Ciphering algorithms in priority order, e.g. `["NEA0", "NEA2"]`.
 	pub ciphering_order: Vec<String>,
+}
+
+impl Default for NasSecurity {
+	/// Same defaults as the shipped amfcfg.yaml.
+	fn default() -> Self {
+		Self {
+			integrity_order: vec!["NIA2".to_owned()],
+			ciphering_order: vec!["NEA0".to_owned(), "NEA2".to_owned()],
+		}
+	}
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]

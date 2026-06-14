@@ -1,0 +1,17 @@
+[package]
+name = "nas-security"
+description = "5G NAS security: key derivation (TS 33.501 Annex A) and 128-NIA2/128-NEA2 (TS 33.401 Annex B)"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[dependencies]
+aes.workspace = true
+cmac.workspace = true
+ctr.workspace = true
+hmac.workspace = true
+sha2.workspace = true
+thiserror.workspace = true

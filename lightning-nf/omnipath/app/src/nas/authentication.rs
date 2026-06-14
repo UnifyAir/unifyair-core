@@ -40,6 +40,7 @@ use super::{
 	identity::serving_network_name,
 	interface::TransitionResult,
 	nas_context::PendingAuthentication,
+	security_mode::SecurityModeAbort,
 };
 use crate::{
 	context::{GmmState, UeContext, app_context::get_global_app_context},
@@ -228,6 +229,10 @@ pub enum AuthenticationResponseError {
 	/// Authentication could not be completed on the network side.
 	#[error(transparent)]
 	Aborted(#[from] AuthenticationAbort),
+
+	/// Authentication succeeded but security mode control could not start.
+	#[error(transparent)]
+	SecurityMode(#[from] SecurityModeAbort),
 }
 
 impl IntoNasReply for AuthenticationResponseError {
@@ -251,6 +256,7 @@ impl IntoNasReply for AuthenticationResponseError {
 				}
 			},
 			Self::Aborted(abort) => abort.registration_reject_reply(),
+			Self::SecurityMode(abort) => abort.registration_reject_reply(),
 		}
 	}
 }
@@ -307,8 +313,8 @@ impl NasMessageHandle<NasAuthenticationResponse> for UeContext {
 			supi = self.supi.as_ref().map(|s| s.as_str()),
 			diagnostic = "5G AKA succeeded"
 		);
-		// TODO: derive K_AMF and start the Security Mode Command procedure.
-		Ok((GmmState::Authenticated, None))
+		let security_mode_command = self.start_security_mode().await?;
+		Ok((GmmState::Authenticated, Some(security_mode_command)))
 	}
 }
 

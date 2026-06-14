@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use crate::config::{
 	Configuration as OmniPathInnerConfig,
+	NasSecurity,
 	OmniPathConfig,
 	PlmnSupportItem,
 	Sbi as SbiConfig,
@@ -35,6 +36,7 @@ pub struct Configuration {
 	pub plmn_support_list: NonEmpty<PlmnSupportItem>,
 	pub tnl_weight_factor: u64,
 	pub nf_services: Vec<NfService1>,
+	pub nas_security: NasSecurity,
 }
 
 impl Configuration {
@@ -48,6 +50,7 @@ impl Configuration {
 			support_tai_list,
 			plmn_support_list,
 			ngap_port,
+			security: nas_security,
 			..
 		} = config.configuration.clone();
 		let nf_id = Uuid::new_v4();
@@ -63,6 +66,7 @@ impl Configuration {
 			plmn_support_list,
 			nf_services,
 			tnl_weight_factor: 0,
+			nas_security,
 			nf_id: NfInstanceId::from(nf_id),
 		};
 		configuration

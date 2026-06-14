@@ -12,6 +12,8 @@ mod identity;
 mod interface;
 pub mod nas_context;
 mod registration_request;
+mod security;
+mod security_mode;
 
 pub use error::{IntoNasReply, NasReply};
 pub use interface::{InvalidStateTransition, NasMessageHandle};

@@ -76,6 +76,10 @@ nonempty = { version = "0.8.1", features = ["serialize"] }
 bitvec = "1.0.1"
 ascii = "1.1.0"
 sha2 = "0.10"
+hmac = "0.12"
+aes = "0.8"
+cmac = "0.7"
+ctr = "0.9"
 
 oasbi = { git = "https://github.com/UnifyAir/open-api.git/", package = "oasbi", branch = "master" }
 openapi-smf = { git = "https://github.com/UnifyAir/open-api.git/", package = "openapi-smf", features = [

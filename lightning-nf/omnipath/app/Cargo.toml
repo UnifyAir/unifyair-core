@@ -62,4 +62,5 @@ http.workspace = true
 counter = { path = "../../../utils/counter" }
 client = { path = "../../../utils/client" }
 nf-base = { path = "../../../utils/nf-base" }
+nas-security = { path = "../../../utils/nas-security" }
 

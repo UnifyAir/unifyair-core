@@ -1,5 +1,7 @@
 use nas_models::{message::NasRegistrationRequest, types::UeSecurityCapability};
 
+use super::security::NasSecurityContext;
+
 /// Per-UE NAS (5GMM) state that is not an identity.
 ///
 /// Lives inside `UeContext`, which the per-UE `ContextQueue` already
@@ -18,6 +20,12 @@ pub struct NasContext {
 	pub pending_authentication: Option<PendingAuthentication>,
 	/// K_SEAF from a successful 5G AKA (TS 33.501 §6.1.3.2), input to K_AMF.
 	pub kseaf: Option<[u8; 32]>,
+	/// Security context in use; once set, downlink NAS is protected and
+	/// uplink NAS must be (§4.4.4.3).
+	pub security: Option<NasSecurityContext>,
+	/// New context announced by the Security Mode Command; taken into use
+	/// when a Security Mode Complete verifies with it (§5.4.2.3).
+	pub pending_security: Option<NasSecurityContext>,
 }
 
 // Manual impl so key material never reaches logs.
@@ -32,6 +40,8 @@ impl std::fmt::Debug for NasContext {
 			.field("ngksi", &self.ngksi)
 			.field("pending_authentication", &self.pending_authentication)
 			.field("kseaf", &self.kseaf.as_ref().map(|_| "<redacted>"))
+			.field("security", &self.security)
+			.field("pending_security", &self.pending_security)
 			.finish()
 	}
 }
