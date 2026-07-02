@@ -136,12 +136,14 @@ impl UeContext {
 			));
 		};
 
+		// A restarted registration supersedes any pending downlink message.
+		self.stop_nas_timer();
 		self.store_mobile_identity(&req);
 		self.nas.ue_security_capability = Some(ue_security_capability);
 		// Kept for AMF re-allocation and for the Registration Accept.
 		self.nas.registration_request = Some(req);
 
-		let authentication_request = self.start_authentication().await?;
+		let authentication_request = self.start_authentication(None).await?;
 		Ok((GmmState::Unauthenticated, Some(authentication_request)))
 	}
 

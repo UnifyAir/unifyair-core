@@ -17,6 +17,8 @@ use super::{
 	codec::{ABBA_DEFAULT, encode_security_mode_command},
 	error::{IntoNasReply, NasReply},
 	interface::TransitionResult,
+	registration_accept::RegistrationAcceptAbort,
+	retransmission::NasTimer,
 	security::{NasSecurityContext, SHT_INTEGRITY_NEW_CONTEXT, select_algorithms, supi_value},
 };
 use crate::context::{GmmState, UeContext, app_context::get_global_app_context};
@@ -97,6 +99,7 @@ impl UeContext {
 		)?;
 		let protected = context.protect(&command, SHT_INTEGRITY_NEW_CONTEXT)?;
 		self.nas.pending_security = Some(context);
+		self.start_nas_timer(NasTimer::T3560, command, SHT_INTEGRITY_NEW_CONTEXT);
 
 		info!(
 			ran_ue_ngap_id = self.ran_ue_ngap_id.0,
@@ -104,7 +107,6 @@ impl UeContext {
 			?ciphering,
 			diagnostic = "Sending Security Mode Command"
 		);
-		// TODO: retransmit on T3560 expiry (§5.4.2.7).
 		Ok(self.downlink_nas_transport_pdu(protected))
 	}
 }
@@ -122,6 +124,9 @@ pub enum SecurityModeCompleteError {
 	/// Not verified with the new context: discard (§4.4.4.3).
 	#[error("Security Mode Complete not protected with the new security context")]
 	NotProtected,
+
+	#[error(transparent)]
+	Accept(#[from] RegistrationAcceptAbort),
 }
 
 impl IntoNasReply for SecurityModeCompleteError {
@@ -132,6 +137,7 @@ impl IntoNasReply for SecurityModeCompleteError {
 			}
 			Self::Tlv(_) => NasReply::Status(FiveGmmCause::semantically_incorrect_message()),
 			Self::NotProtected => NasReply::Drop,
+			Self::Accept(abort) => abort.registration_reject_reply(),
 		}
 	}
 }
@@ -148,6 +154,7 @@ impl NasMessageHandle<NasSecurityModeComplete> for UeContext {
 		if self.nas.security.is_none() || self.nas.pending_security.is_some() {
 			return Err(SecurityModeCompleteError::NotProtected);
 		}
+		self.stop_nas_timer();
 
 		if let Some(identity) = &req.nas_imeisv {
 			if let MobileIdentity::Imeisv(imeisv) = identity.get_mobile_identity() {
@@ -160,8 +167,8 @@ impl NasMessageHandle<NasSecurityModeComplete> for UeContext {
 			ran_ue_ngap_id = self.ran_ue_ngap_id.0,
 			diagnostic = "NAS security established"
 		);
-		// TODO: send Registration Accept.
-		Ok((GmmState::SecurityModeDone, None))
+		let registration_accept = self.build_registration_accept().await?;
+		Ok((GmmState::SecurityModeDone, Some(registration_accept)))
 	}
 }
 
@@ -202,6 +209,7 @@ impl NasMessageHandle<NasSecurityModeReject> for UeContext {
 		&mut self,
 		req: NasSecurityModeReject,
 	) -> TransitionResult<Self::Error> {
+		self.stop_nas_timer();
 		self.nas.pending_security = None;
 		let cause = req.nas_5gmm_cause.get_raw_cause_value();
 		warn!(

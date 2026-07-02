@@ -32,11 +32,11 @@ impl NgapRequestHandler<UplinkNasTransport, Arc<GnbContext>> for NgapContext {
 		state: Arc<GnbContext>,
 		request: UplinkNasTransport,
 	) -> Result<Self::Success, NgapResponseError<Self::Failure, Self::Error>> {
-		// TODO: track user_location_information on the UE context.
 		let UplinkNasTransport {
 			amf_ue_ngap_id,
 			ran_ue_ngap_id,
 			nas_pdu,
+			user_location_information,
 			..
 		} = request;
 
@@ -45,6 +45,7 @@ impl NgapRequestHandler<UplinkNasTransport, Arc<GnbContext>> for NgapContext {
 				if ue_context.amf_ue_ngap_id != amf_ue_ngap_id {
 					return Err(ue_context.amf_ue_ngap_id);
 				}
+				ue_context.update_location(&user_location_information);
 				ue_context.handle_nas(nas_pdu.0).await;
 				Ok(())
 			}) as PinnedSendSyncFuture<Result<(), AmfUeNgapId>>

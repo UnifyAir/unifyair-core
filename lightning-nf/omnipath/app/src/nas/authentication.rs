@@ -22,7 +22,10 @@ use oasbi::{
 		AuthType,
 		AuthenticationInfo,
 		ResStar,
+		Auts,
+		Rand,
 		ResStarInner,
+		ResynchronizationInfo,
 		ServingNetworkName,
 		UeAuthenticationCtx5gAuthData,
 	},
@@ -40,6 +43,8 @@ use super::{
 	identity::serving_network_name,
 	interface::TransitionResult,
 	nas_context::PendingAuthentication,
+	retransmission::NasTimer,
+	security::SHT_PLAIN,
 	security_mode::SecurityModeAbort,
 };
 use crate::{
@@ -51,6 +56,10 @@ use crate::{
 const LINK_5G_AKA: &str = "5g-aka";
 /// ngKSI values 0..=6 are usable; 7 means "no key available" (§9.11.3.32).
 const NGKSI_COUNT: u8 = 7;
+/// 5GMM cause #21 "Synch failure" (§9.11.3.2).
+const CAUSE_SYNCH_FAILURE: u8 = 0x15;
+/// AUTS length in the Authentication failure parameter (§9.11.3.14).
+const AUTS_LEN: usize = 14;
 
 /// HRES* = 128 least significant bits of SHA-256(RAND || RES*)
 /// (TS 33.501 Annex A.5).
@@ -92,7 +101,7 @@ where
 		handle
 			.await
 			.map_err(|e| AuthenticationAbort::TaskFailed(e.to_string()))?
-			.map_err(AuthenticationAbort::Ausf)
+			.map_err(|e| AuthenticationAbort::Ausf(Box::new(e)))
 	}
 }
 
@@ -105,9 +114,6 @@ pub enum AuthenticationAbort {
 	#[error("AUSF client is not initialized")]
 	NoAusfClient,
 
-	#[error("No PLMN configured for the serving network name")]
-	NoServingPlmn,
-
 	#[error("Invalid serving network name: {0}")]
 	InvalidServingNetworkName(String),
 
@@ -115,7 +121,7 @@ pub enum AuthenticationAbort {
 	InvalidSuci(String),
 
 	#[error("AUSF error: {0}")]
-	Ausf(#[source] AusfError),
+	Ausf(#[source] Box<AusfError>),
 
 	#[error("AUSF task failed: {0}")]
 	TaskFailed(String),
@@ -147,8 +153,14 @@ impl AuthenticationAbort {
 
 impl UeContext {
 	/// Starts 5G AKA: obtains a vector from the AUSF and returns the Downlink
-	/// NAS Transport carrying the Authentication Request.
-	pub(crate) async fn start_authentication(&mut self) -> Result<NgapPdu, AuthenticationAbort> {
+	/// NAS Transport carrying the Authentication Request. With
+	/// `resynchronization` (RAND + AUTS after a synch failure) the AUSF
+	/// resynchronizes SQN with the UDM first (TS 33.501 §6.1.3.3.2).
+	pub(crate) async fn start_authentication(
+		&mut self,
+		resynchronization: Option<ResynchronizationInfo>,
+	) -> Result<NgapPdu, AuthenticationAbort> {
+		let after_resync = resynchronization.is_some();
 		let suci = self
 			.suci
 			.as_ref()
@@ -166,6 +178,7 @@ impl UeContext {
 				.map_err(|_| AuthenticationAbort::InvalidSuci(suci.clone()))?,
 			serving_network_name: ServingNetworkName::from_str(&snn)
 				.map_err(|_| AuthenticationAbort::InvalidServingNetworkName(snn.clone()))?,
+			resynchronization_info: resynchronization,
 			..Default::default()
 		};
 		let auth_ctx =
@@ -197,11 +210,13 @@ impl UeContext {
 		let ngksi = self.nas.ngksi.map_or(0, |k| (k + 1) % NGKSI_COUNT);
 		let nas_pdu = encode_authentication_request(ngksi, rand, autn)?;
 
+		self.start_nas_timer(NasTimer::T3560, nas_pdu.clone(), SHT_PLAIN);
 		self.nas.ngksi = Some(ngksi);
 		self.nas.pending_authentication = Some(PendingAuthentication {
 			rand,
 			hxres_star,
 			confirmation_link,
+			after_resync,
 		});
 		info!(
 			ran_ue_ngap_id = self.ran_ue_ngap_id.0,
@@ -268,6 +283,7 @@ impl NasMessageHandle<NasAuthenticationResponse> for UeContext {
 		&mut self,
 		req: NasAuthenticationResponse,
 	) -> TransitionResult<Self::Error> {
+		self.stop_nas_timer();
 		let Some(pending) = self.nas.pending_authentication.take() else {
 			return Err(InvalidStateTransition::new(GmmState::Unauthenticated, req).into());
 		};
@@ -330,6 +346,9 @@ pub enum AuthenticationFailureError {
 
 	#[error("UE reported authentication failure, cause {0}")]
 	UeFailure(u8),
+
+	#[error(transparent)]
+	Aborted(#[from] AuthenticationAbort),
 }
 
 impl IntoNasReply for AuthenticationFailureError {
@@ -344,6 +363,7 @@ impl IntoNasReply for AuthenticationFailureError {
 			Self::UeFailure(_) => {
 				NasReply::registration_reject(FiveGmmCause::protocol_error_unspecified())
 			}
+			Self::Aborted(abort) => abort.registration_reject_reply(),
 		}
 	}
 }
@@ -355,11 +375,34 @@ impl NasMessageHandle<NasAuthenticationFailure> for UeContext {
 		&mut self,
 		req: NasAuthenticationFailure,
 	) -> TransitionResult<Self::Error> {
-		self.nas.pending_authentication = None;
+		self.stop_nas_timer();
+		let pending = self.nas.pending_authentication.take();
 		let cause = req.nas_5gmm_cause.get_raw_cause_value();
-		// TODO: cause #21 (synch failure) should resynchronize with the AUSF
-		// using AUTS (TS 33.501 §6.1.3.3.2); cause #20/#26 may run the
-		// Identification procedure first.
+
+		// §5.4.1.3.7 (d): on synch failure, resynchronize once via the AUSF
+		// with RAND and AUTS, then authenticate again.
+		let auts = req
+			.nas_authentication_failure_parameter
+			.map(Vec::<u8>::from)
+			.filter(|auts| auts.len() == AUTS_LEN);
+		if let (CAUSE_SYNCH_FAILURE, Some(pending), Some(auts)) = (cause, &pending, auts) {
+			if !pending.after_resync {
+				info!(
+					ran_ue_ngap_id = self.ran_ue_ngap_id.0,
+					diagnostic = "Synch failure, resynchronizing with the AUSF"
+				);
+				let resynchronization = ResynchronizationInfo {
+					rand: Rand::from_str(&encode_hex(&pending.rand))
+						.map_err(|_| AuthenticationAbort::MalformedVector("RAND"))?,
+					auts: Auts::from_str(&encode_hex(&auts))
+						.map_err(|_| AuthenticationAbort::MalformedVector("AUTS"))?,
+				};
+				let request = self.start_authentication(Some(resynchronization)).await?;
+				return Ok((GmmState::Unauthenticated, Some(request)));
+			}
+		}
+
+		// TODO: cause #20/#26 may run the Identification procedure first.
 		warn!(
 			ran_ue_ngap_id = self.ran_ue_ngap_id.0,
 			cause,

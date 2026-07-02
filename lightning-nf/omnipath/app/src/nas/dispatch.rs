@@ -84,6 +84,7 @@ impl UeContext {
 			GmmMessage::AuthenticationFailure(req) => self.dispatch(req).await,
 			GmmMessage::SecurityModeComplete(req) => self.dispatch(req).await,
 			GmmMessage::SecurityModeReject(req) => self.dispatch(req).await,
+			GmmMessage::RegistrationComplete(req) => self.dispatch(req).await,
 			// §5.4.7: a received 5GMM STATUS causes no state change.
 			GmmMessage::GmmStatus(status) => {
 				warn!(
@@ -136,7 +137,7 @@ impl UeContext {
 		}
 	}
 
-	fn set_gmm_state(
+	pub(crate) fn set_gmm_state(
 		&mut self,
 		next_state: GmmState,
 	) {
@@ -278,7 +279,7 @@ impl UeContext {
 
 	/// Releases the N2 UE context; the context is dropped on UE Context
 	/// Release Complete.
-	async fn release_nas_connection(&self) {
+	pub(crate) async fn release_nas_connection(&self) {
 		if let Err(err) = self
 			.send_ue_context_release_command(CauseNas::NormalRelease)
 			.await

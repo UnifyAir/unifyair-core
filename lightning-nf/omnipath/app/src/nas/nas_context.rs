@@ -1,6 +1,6 @@
 use nas_models::{message::NasRegistrationRequest, types::UeSecurityCapability};
 
-use super::security::NasSecurityContext;
+use super::{retransmission::PendingRetransmission, security::NasSecurityContext};
 
 /// Per-UE NAS (5GMM) state that is not an identity.
 ///
@@ -26,6 +26,10 @@ pub struct NasContext {
 	/// New context announced by the Security Mode Command; taken into use
 	/// when a Security Mode Complete verifies with it (§5.4.2.3).
 	pub pending_security: Option<NasSecurityContext>,
+	/// Downlink message awaiting the UE's answer, with its timer.
+	pub retransmission: Option<PendingRetransmission>,
+	/// Last id given to a retransmission run.
+	pub retransmission_id: u64,
 }
 
 // Manual impl so key material never reaches logs.
@@ -42,6 +46,7 @@ impl std::fmt::Debug for NasContext {
 			.field("kseaf", &self.kseaf.as_ref().map(|_| "<redacted>"))
 			.field("security", &self.security)
 			.field("pending_security", &self.pending_security)
+			.field("retransmission", &self.retransmission)
 			.finish()
 	}
 }
@@ -53,4 +58,7 @@ pub struct PendingAuthentication {
 	pub hxres_star: [u8; 16],
 	/// AUSF `5g-aka` link used to confirm RES*.
 	pub confirmation_link: String,
+	/// This vector came from a resynchronization; another synch failure
+	/// ends the procedure instead of resynchronizing again.
+	pub after_resync: bool,
 }

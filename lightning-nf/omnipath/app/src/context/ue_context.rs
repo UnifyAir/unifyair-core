@@ -1,7 +1,7 @@
 use std::{num::NonZeroU32, sync::Arc};
 
 use derive_new::new;
-use ngap_models::{AmfUeNgapId, RanUeNgapId, RrcEstablishmentCause};
+use ngap_models::{AmfUeNgapId, RanUeNgapId, RrcEstablishmentCause, Tai, UserLocationInformation};
 use non_empty_string::NonEmptyString;
 
 use super::{GmmState, GnbContext};
@@ -36,6 +36,9 @@ pub struct UeContext {
 	pub mac_addr: Option<NonEmptyString>,
 	#[new(default)]
 	pub plmn_id: Option<NonEmptyString>,
+	/// TAI of the UE's current cell, from the last NGAP user location.
+	#[new(default)]
+	pub tai: Option<Tai>,
 }
 
 impl std::fmt::Debug for UeContext {
@@ -57,6 +60,7 @@ impl std::fmt::Debug for UeContext {
 			.field("pei", &self.pei)
 			.field("mac_addr", &self.mac_addr)
 			.field("plmn_id", &self.plmn_id)
+			.field("tai", &self.tai)
 			.finish()
 	}
 }
@@ -66,5 +70,18 @@ impl Identifiable for UeContext {
 
 	fn id(&self) -> &Self::ID {
 		&self.ran_ue_ngap_id
+	}
+}
+
+impl UeContext {
+	/// Records the UE's TAI from an NGAP User Location Information IE.
+	/// Only NR access carries a 5GS TAI the AMF uses today.
+	pub fn update_location(
+		&mut self,
+		location: &UserLocationInformation,
+	) {
+		if let UserLocationInformation::UserLocationInformationNr(nr) = location {
+			self.tai = Some(nr.tai.clone());
+		}
 	}
 }
