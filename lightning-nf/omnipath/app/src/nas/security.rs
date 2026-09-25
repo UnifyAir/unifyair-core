@@ -9,6 +9,7 @@ use nas_security::{
 	apply_cipher,
 	compute_mac,
 	derive_kamf,
+	derive_kgnb,
 	derive_knas_enc,
 	derive_knas_int,
 };
@@ -58,7 +59,10 @@ pub struct NasSecurityContext {
 	knas_int: [u8; 16],
 	knas_enc: [u8; 16],
 	pub dl_count: NasCount,
+	/// COUNT expected for the next uplink message.
 	pub ul_count: NasCount,
+	/// COUNT of the last verified uplink message.
+	pub last_ul_count: Option<NasCount>,
 }
 
 // Manual impl so keys never reach logs.
@@ -73,6 +77,7 @@ impl std::fmt::Debug for NasSecurityContext {
 			.field("ciphering", &self.ciphering)
 			.field("dl_count", &self.dl_count)
 			.field("ul_count", &self.ul_count)
+			.field("last_ul_count", &self.last_ul_count)
 			.finish_non_exhaustive()
 	}
 }
@@ -99,12 +104,21 @@ impl NasSecurityContext {
 			kamf,
 			dl_count: NasCount::default(),
 			ul_count: NasCount::default(),
+			last_ul_count: None,
 		}
 	}
 
 	/// K_AMF, the input for K_gNB derivation (TS 33.501 Annex A.9).
 	pub fn kamf(&self) -> &[u8; 32] {
 		&self.kamf
+	}
+
+	/// K_gNB for 3GPP access from the COUNT of the latest uplink NAS message
+	/// (TS 33.501 Annex A.9): during registration this is the Security Mode
+	/// Complete, which is also the COUNT the UE derives K_gNB with.
+	pub fn kgnb(&self) -> [u8; 32] {
+		let count = self.last_ul_count.map_or(0, NasCount::value);
+		derive_kgnb(&self.kamf, count)
 	}
 
 	/// Protects a plain downlink 5GMM message with `security_header_type`
@@ -185,6 +199,7 @@ impl NasSecurityContext {
 			)?;
 		}
 		self.ul_count.accept(count);
+		self.last_ul_count = Some(count);
 		Ok(payload)
 	}
 }
@@ -224,6 +239,13 @@ pub fn select_algorithms(
 		// Every UE supports NEA0 (TS 33.501 §5.11.1.1).
 		.unwrap_or(CipheringAlgorithm::Nea0);
 	Some((integrity, ciphering))
+}
+
+/// Converts a 5G-EA or 5G-IA octet of the NAS UE security capability
+/// (bit 8 = algorithm 0, TS 24.501 §9.11.3.54) to the 16-bit NGAP
+/// algorithm bitmap, whose first bit is algorithm 1 (TS 38.413 §9.3.1.86).
+pub fn ngap_algorithm_bits(capability_octet: u8) -> [u8; 2] {
+	[capability_octet << 1, 0]
 }
 
 /// The SUPI value without its type prefix (`imsi-001010000000001` ->
@@ -268,6 +290,14 @@ mod tests {
 		);
 		// UE without NIA2 (only IA0/IA1): no usable integrity algorithm.
 		assert_eq!(select_algorithms(&cfg, 0x80, 0xC0), None);
+	}
+
+	#[test]
+	fn ngap_algorithm_bits_drop_null_algorithm() {
+		// EA0, EA1, EA2 -> NEA1, NEA2.
+		assert_eq!(ngap_algorithm_bits(0xE0), [0xC0, 0x00]);
+		// EA0..EA3 -> NEA1..NEA3.
+		assert_eq!(ngap_algorithm_bits(0xF0), [0xE0, 0x00]);
 	}
 
 	#[test]

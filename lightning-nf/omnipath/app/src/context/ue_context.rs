@@ -5,7 +5,11 @@ use ngap_models::{AmfUeNgapId, RanUeNgapId, RrcEstablishmentCause, Tai, UserLoca
 use non_empty_string::NonEmptyString;
 
 use super::{GmmState, GnbContext};
-use crate::{nas::NasContext, ngap::manager::Identifiable, utils::models::FiveGSTmsi};
+use crate::{
+	nas::{NasContext, SNssai},
+	ngap::manager::Identifiable,
+	utils::models::FiveGSTmsi,
+};
 
 #[derive(new)]
 pub struct UeContext {
@@ -39,6 +43,16 @@ pub struct UeContext {
 	/// TAI of the UE's current cell, from the last NGAP user location.
 	#[new(default)]
 	pub tai: Option<Tai>,
+	/// The gNB asked for a UE context in the Initial UE Message
+	/// (UE Context Request IE, TS 38.413 §9.2.5.1).
+	#[new(default)]
+	pub ue_context_requested: bool,
+	/// The gNB holds a UE context (Initial Context Setup succeeded).
+	#[new(default)]
+	pub ran_ue_context_established: bool,
+	/// S-NSSAIs allowed in the last Registration Accept.
+	#[new(default)]
+	pub allowed_nssai: Vec<SNssai>,
 }
 
 impl std::fmt::Debug for UeContext {
@@ -61,6 +75,12 @@ impl std::fmt::Debug for UeContext {
 			.field("mac_addr", &self.mac_addr)
 			.field("plmn_id", &self.plmn_id)
 			.field("tai", &self.tai)
+			.field("ue_context_requested", &self.ue_context_requested)
+			.field(
+				"ran_ue_context_established",
+				&self.ran_ue_context_established,
+			)
+			.field("allowed_nssai", &self.allowed_nssai)
 			.finish()
 	}
 }

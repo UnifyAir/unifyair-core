@@ -1,6 +1,6 @@
 use std::{error::Error, fmt::Debug, sync::Arc};
 
-use ngap_models::{InitiatingMessage, NgapPdu, SuccessfulOutcome};
+use ngap_models::{InitiatingMessage, NgapPdu, SuccessfulOutcome, UnsuccessfulOutcome};
 use tracing::error;
 
 use super::utils::new_semantic_error;
@@ -89,6 +89,20 @@ impl NgapContext {
 			}
 			NgapPdu::SuccessfulOutcome(SuccessfulOutcome::UeContextReleaseComplete(complete)) => {
 				self.handle_ue_context_release_complete(gnb_context, complete)
+					.await;
+				None
+			}
+			NgapPdu::SuccessfulOutcome(SuccessfulOutcome::InitialContextSetupResponse(
+				response,
+			)) => {
+				self.handle_initial_context_setup_response(gnb_context, response)
+					.await;
+				None
+			}
+			NgapPdu::UnsuccessfulOutcome(UnsuccessfulOutcome::InitialContextSetupFailure(
+				failure,
+			)) => {
+				self.handle_initial_context_setup_failure(gnb_context, failure)
 					.await;
 				None
 			}

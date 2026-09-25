@@ -17,6 +17,10 @@ use thiserror::Error;
 const FC_KAMF: u8 = 0x6D;
 /// FC for NAS key derivation (TS 33.501 Annex A.8).
 const FC_ALGORITHM_KEY: u8 = 0x69;
+/// FC for K_gNB / K_N3IWF derivation (TS 33.501 Annex A.9).
+const FC_KGNB: u8 = 0x6E;
+/// Access type distinguisher for 3GPP access (TS 33.501 Table A.9-1).
+const ACCESS_TYPE_3GPP: u8 = 0x01;
 /// Algorithm type distinguishers (TS 33.501 Table A.8-1).
 const N_NAS_ENC_ALG: u8 = 0x01;
 const N_NAS_INT_ALG: u8 = 0x02;
@@ -134,6 +138,15 @@ pub fn derive_knas_enc(
 	algorithm: CipheringAlgorithm,
 ) -> [u8; 16] {
 	low_128(kdf(kamf, FC_ALGORITHM_KEY, &[&[N_NAS_ENC_ALG], &[algorithm as u8]]))
+}
+
+/// K_gNB = KDF(K_AMF, 0x6E, uplink NAS COUNT, access type distinguisher)
+/// for 3GPP access (TS 33.501 Annex A.9).
+pub fn derive_kgnb(
+	kamf: &[u8; 32],
+	uplink_nas_count: u32,
+) -> [u8; 32] {
+	kdf(kamf, FC_KGNB, &[&uplink_nas_count.to_be_bytes(), &[ACCESS_TYPE_3GPP]])
 }
 
 fn low_128(key: [u8; 32]) -> [u8; 16] {
@@ -325,6 +338,17 @@ mod tests {
 		hmac::Mac::update(&mut mac, &s);
 		let expected: [u8; 32] = hmac::Mac::finalize(mac).into_bytes().into();
 		assert_eq!(derive_kamf(&key, "208930000000003", &[0x00, 0x00]), expected);
+	}
+
+	#[test]
+	fn kgnb_input_string_layout() {
+		// S = 0x6E || COUNT || 0x00 0x04 || 0x01 || 0x00 0x01.
+		let kamf = [0x5A; 32];
+		let mut mac = <Hmac<Sha256> as hmac::Mac>::new_from_slice(&kamf).unwrap();
+		hmac::Mac::update(&mut mac, &[0x6E, 0x00, 0x01, 0x02, 0x03, 0x00, 0x04, 0x01, 0x00, 0x01]);
+		let expected: [u8; 32] = hmac::Mac::finalize(mac).into_bytes().into();
+		assert_eq!(derive_kgnb(&kamf, 0x0001_0203), expected);
+		assert_ne!(derive_kgnb(&kamf, 0), derive_kgnb(&kamf, 1));
 	}
 
 	#[test]

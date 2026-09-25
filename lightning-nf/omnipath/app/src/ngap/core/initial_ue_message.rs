@@ -42,6 +42,7 @@ impl NgapRequestHandler<InitialUeMessage, Arc<GnbContext>> for NgapContext {
 			rrc_establishment_cause,
 			five_g_s_tmsi,
 			user_location_information,
+			ue_context_request,
 			..
 		} = request;
 
@@ -54,6 +55,7 @@ impl NgapRequestHandler<InitialUeMessage, Arc<GnbContext>> for NgapContext {
 		);
 		let mut ue_context = ue_context;
 		ue_context.update_location(&user_location_information);
+		ue_context.ue_context_requested = ue_context_request.is_some();
 
 		match state.ue_context_manager.add_context(ue_context).await {
 			Err(ContextError::ContextAlreadyExists(_, inner)) => {

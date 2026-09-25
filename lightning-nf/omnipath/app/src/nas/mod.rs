@@ -17,6 +17,7 @@ mod retransmission;
 mod security;
 mod security_mode;
 
+pub use codec::SNssai;
 pub use error::{IntoNasReply, NasReply};
 pub use interface::{InvalidStateTransition, NasMessageHandle};
 pub use nas_context::NasContext;
