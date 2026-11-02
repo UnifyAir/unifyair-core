@@ -27,6 +27,7 @@ use super::{
 	codec::{
 		Guti,
 		SNssai,
+		SubscribedNssai,
 		decode_nssai,
 		encode_registration_accept,
 		encode_tai_list,
@@ -61,7 +62,7 @@ pub enum RegistrationAcceptAbort {
 	#[error("No NAS security context for AS security")]
 	NoSecurityContext,
 
-	#[error("No S-NSSAI to allow")]
+	#[error("No S-NSSAI is requested or default, subscribed and served")]
 	NoAllowedNssai,
 }
 
@@ -72,6 +73,8 @@ impl RegistrationAcceptAbort {
 			Self::TrackingAreaNotAllowed => {
 				FiveGmmCause::new(GmmCauseValue::TrackingAreaNotAllowed)
 			}
+			// Cause #62 (§5.5.1.2.5).
+			Self::NoAllowedNssai => FiveGmmCause::new(GmmCauseValue::NoNetworkSlicesAvailable),
 			_ => FiveGmmCause::protocol_error_unspecified(),
 		};
 		NasReply::registration_reject(cause)
@@ -116,7 +119,6 @@ impl UeContext {
 			return Err(RegistrationAcceptAbort::TrackingAreaNotAllowed);
 		}
 
-		// TODO: use the subscribed NSSAI from the UDM (Nudm_SDM).
 		let served_nssai: Vec<SNssai> = config
 			.plmn_support_list
 			.iter()
@@ -131,7 +133,16 @@ impl UeContext {
 			.and_then(|req| req.nas_requested_nssai.clone())
 			.and_then(|nssai| decode_nssai(&Vec::<u8>::from(nssai)))
 			.unwrap_or_default();
-		let allowed_nssai = select_allowed_nssai(&served_nssai, &requested_nssai);
+		// Without subscribed S-NSSAIs in the AM data, every served one counts
+		// as subscribed and default.
+		let subscribed = self.subscribed_nssai.clone().unwrap_or_else(|| SubscribedNssai {
+			defaults: served_nssai.clone(),
+			all: served_nssai.clone(),
+		});
+		let allowed_nssai = select_allowed_nssai(&served_nssai, &subscribed, &requested_nssai);
+		if allowed_nssai.is_empty() {
+			return Err(RegistrationAcceptAbort::NoAllowedNssai);
+		}
 
 		let guami = config.served_guami_list.first().clone();
 		let ngap_guami: NgapGuami = convert(&guami);
@@ -150,8 +161,7 @@ impl UeContext {
 		let protected = self.protect_downlink(accept.clone())?;
 		self.start_nas_timer(NasTimer::T3550, accept, SHT_INTEGRITY_CIPHERED);
 
-		// TODO: register with the UDM (Nudm_UECM) and get the access and
-		// mobility policy (Npcf) before accepting.
+		// TODO: get the access and mobility policy (Npcf_AMPolicyControl).
 		self.tmsi = Some(tmsi);
 		let amf_id = (u32::from(guti.amf_region_id) << 16)
 			| (u32::from(guti.amf_set_id) << 6)

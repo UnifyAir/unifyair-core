@@ -6,7 +6,7 @@ use non_empty_string::NonEmptyString;
 
 use super::{GmmState, GnbContext};
 use crate::{
-	nas::{NasContext, SNssai},
+	nas::{NasContext, SNssai, SubscribedNssai},
 	ngap::manager::Identifiable,
 	utils::models::FiveGSTmsi,
 };
@@ -50,6 +50,9 @@ pub struct UeContext {
 	/// The gNB holds a UE context (Initial Context Setup succeeded).
 	#[new(default)]
 	pub ran_ue_context_established: bool,
+	/// Subscribed S-NSSAIs from the UDM's AM data, if it lists any.
+	#[new(default)]
+	pub subscribed_nssai: Option<SubscribedNssai>,
 	/// S-NSSAIs allowed in the last Registration Accept.
 	#[new(default)]
 	pub allowed_nssai: Vec<SNssai>,
@@ -80,6 +83,7 @@ impl std::fmt::Debug for UeContext {
 				"ran_ue_context_established",
 				&self.ran_ue_context_established,
 			)
+			.field("subscribed_nssai", &self.subscribed_nssai)
 			.field("allowed_nssai", &self.allowed_nssai)
 			.finish()
 	}

@@ -18,6 +18,7 @@ use super::{
 	error::{IntoNasReply, NasReply},
 	interface::TransitionResult,
 	registration_accept::RegistrationAcceptAbort,
+	subscription::SubscriptionAbort,
 	retransmission::NasTimer,
 	security::{NasSecurityContext, SHT_INTEGRITY_NEW_CONTEXT, select_algorithms, supi_value},
 };
@@ -126,6 +127,9 @@ pub enum SecurityModeCompleteError {
 	NotProtected,
 
 	#[error(transparent)]
+	Subscription(#[from] SubscriptionAbort),
+
+	#[error(transparent)]
 	Accept(#[from] RegistrationAcceptAbort),
 }
 
@@ -137,6 +141,7 @@ impl IntoNasReply for SecurityModeCompleteError {
 			}
 			Self::Tlv(_) => NasReply::Status(FiveGmmCause::semantically_incorrect_message()),
 			Self::NotProtected => NasReply::Drop,
+			Self::Subscription(abort) => abort.registration_reject_reply(),
 			Self::Accept(abort) => abort.registration_reject_reply(),
 		}
 	}
@@ -167,6 +172,7 @@ impl NasMessageHandle<NasSecurityModeComplete> for UeContext {
 			ran_ue_ngap_id = self.ran_ue_ngap_id.0,
 			diagnostic = "NAS security established"
 		);
+		self.register_with_udm().await?;
 		let registration_accept = self.build_registration_accept().await?;
 		Ok((GmmState::SecurityModeDone, Some(registration_accept)))
 	}

@@ -233,18 +233,46 @@ pub(crate) fn decode_nssai(value: &[u8]) -> Option<Vec<SNssai>> {
 	Some(snssais)
 }
 
-/// Allowed NSSAI: the requested S-NSSAIs the AMF serves, or every served
-/// S-NSSAI when the UE requested none of them (TS 23.501 §5.15.5.2.1).
+/// The UE's subscribed S-NSSAIs from the UDM (TS 29.503 `Nssai`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SubscribedNssai {
+	/// Default S-NSSAIs, used when the UE requests none it may use.
+	pub defaults: Vec<SNssai>,
+	/// Every subscribed S-NSSAI, defaults included.
+	pub all: Vec<SNssai>,
+}
+
+/// Allowed NSSAI (TS 23.501 §5.15.5.2.1): the requested S-NSSAIs that are
+/// subscribed and served; if there are none, the default subscribed
+/// S-NSSAIs that are served. May be empty (cause #62).
 pub(crate) fn select_allowed_nssai(
 	served: &[SNssai],
+	subscribed: &SubscribedNssai,
 	requested: &[SNssai],
 ) -> Vec<SNssai> {
-	let allowed: Vec<SNssai> = requested
+	let permitted = |snssai: &&SNssai| served.contains(snssai) && subscribed.all.contains(snssai);
+	let allowed: Vec<SNssai> = requested.iter().filter(permitted).copied().collect();
+	if !allowed.is_empty() {
+		return allowed;
+	}
+	subscribed
+		.defaults
 		.iter()
 		.filter(|snssai| served.contains(snssai))
 		.copied()
-		.collect();
-	if allowed.is_empty() { served.to_vec() } else { allowed }
+		.collect()
+}
+
+/// Parses an SBI SD (6 hex digits, TS 29.571 §5.4.4.2).
+pub(crate) fn sd_from_hex(sd: &str) -> Option<[u8; 3]> {
+	if sd.len() != 6 {
+		return None;
+	}
+	let mut out = [0u8; 3];
+	for (i, byte) in out.iter_mut().enumerate() {
+		*byte = u8::from_str_radix(sd.get(i * 2..i * 2 + 2)?, 16).ok()?;
+	}
+	Some(out)
 }
 
 /// Encodes a plain Registration Accept for 3GPP access (§8.2.7); the caller
@@ -405,13 +433,34 @@ mod tests {
 	}
 
 	#[test]
-	fn allowed_nssai_is_requested_intersection_or_all_served() {
+	fn allowed_nssai_is_requested_permitted_or_served_defaults() {
 		let a = SNssai { sst: 1, sd: Some([0, 0, 1]) };
 		let b = SNssai { sst: 1, sd: None };
 		let c = SNssai { sst: 2, sd: None };
-		assert_eq!(select_allowed_nssai(&[a, b], &[b, c]), vec![b]);
-		assert_eq!(select_allowed_nssai(&[a, b], &[c]), vec![a, b]);
-		assert_eq!(select_allowed_nssai(&[a, b], &[]), vec![a, b]);
+		let d = SNssai { sst: 3, sd: None };
+		let subscribed = SubscribedNssai {
+			defaults: vec![a, d],
+			all: vec![a, b, c, d],
+		};
+		let served = [a, b, d];
+		// Requested, subscribed and served.
+		assert_eq!(select_allowed_nssai(&served, &subscribed, &[b, c]), vec![b]);
+		// None usable -> served defaults.
+		assert_eq!(select_allowed_nssai(&served, &subscribed, &[c]), vec![a, d]);
+		assert_eq!(select_allowed_nssai(&served, &subscribed, &[]), vec![a, d]);
+		// Served but not subscribed is never allowed.
+		let only_a = SubscribedNssai { defaults: vec![a], all: vec![a] };
+		assert_eq!(select_allowed_nssai(&served, &only_a, &[b]), vec![a]);
+		// Nothing served -> empty.
+		assert!(select_allowed_nssai(&[c], &only_a, &[]).is_empty());
+	}
+
+	#[test]
+	fn parses_sbi_sd() {
+		assert_eq!(sd_from_hex("010203"), Some([1, 2, 3]));
+		assert_eq!(sd_from_hex("FfFfFf"), Some([0xFF; 3]));
+		assert_eq!(sd_from_hex("01020"), None);
+		assert_eq!(sd_from_hex("0102zz"), None);
 	}
 
 	#[test]
